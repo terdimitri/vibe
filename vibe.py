@@ -123,6 +123,26 @@ def try_parse_natural_read(user_input):
     return None
 
 
+def execute_tool_call(tool_payload):
+    """Execute a tool request and return its textual result."""
+    tool_name = tool_payload.get("tool")
+
+    if tool_name == "read_file":
+        path = tool_payload.get("path")
+        if not path:
+            return "❌ Missing 'path' for read_file."
+        return read_file(path)
+
+    if tool_name == "apply_patch":
+        diff = tool_payload.get("diff")
+        if diff is None:
+            return "❌ Missing 'diff' for apply_patch."
+        ok = apply_patch(diff)
+        return "✅ Patch applied." if ok else "❌ Patch failed."
+
+    return f"❌ Unknown tool: {tool_name}"
+
+
 # -----------------------------
 # Main REPL
 # -----------------------------
@@ -179,15 +199,30 @@ def main():
 
         # 3. Send to LLM
         history.append({"role": "user", "content": user})
-        response = client.chat.completions.create(
-            model="gpt-5.1",
-            service_tier='flex',
-            messages=history
-        )
 
-        reply = response.choices[0].message.content
-        print("\n" + reply + "\n")
-        history.append({"role": "assistant", "content": reply})
+        while True:
+            response = client.chat.completions.create(
+                model="gpt-5.1",
+                service_tier='flex',
+                messages=history
+            )
+
+            reply = response.choices[0].message.content
+            print("\n" + reply + "\n")
+            history.append({"role": "assistant", "content": reply})
+
+            tool_call = try_parse_tool_call(reply)
+            if tool_call:
+                tool_result = execute_tool_call(tool_call)
+                print(f"🛠️ Tool {tool_call['tool']} response:\n{tool_result}\n")
+                history.append({
+                    "role": "tool",
+                    "name": tool_call["tool"],
+                    "content": tool_result
+                })
+                continue
+
+            break
 
         # 4. Auto-detect patches from model output
         patch = extract_patch_block(reply)
@@ -202,4 +237,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
