@@ -12,8 +12,8 @@ def main():
 
 
     response = client.responses.create(
-        model='gpt-4o-mini',
-        input=input("gpt-4o-mini >>> ")
+        model='gpt-5.1-codex',
+        input=input("vibe> ")
     )
     print(response.output_text)
     print(response)
