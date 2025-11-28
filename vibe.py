@@ -83,6 +83,40 @@ def apply_patch(diff_text):
         print("❌ Invalid patch header.")
         return False
 
+    diff_preview = list(difflib.unified_diff(
+        original_lines,
+        patched_lines,
+        fromfile=f"a/{target_path}",
+        tofile=f"b/{target_path}",
+        lineterm=""
+    ))
+
+    if diff_preview:
+        print("📄 Patch preview:")
+        print("```diff")
+        for line in diff_preview:
+            print(line)
+        print("```")
+    else:
+        print("ℹ️ Patch introduces no changes.")
+
+    if original_lines == patched_lines:
+        return True
+
+    auto_apply = os.environ.get("VIBE_AUTO_APPLY_PATCH", "").lower() in {"1", "true", "yes"}
+    if not auto_apply:
+        try:
+            choice = input("Apply these changes? [y/N]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("⚪ Patch cancelled.")
+            return False
+
+        if choice not in ("y", "yes"):
+            print("⚪ Patch cancelled.")
+            return False
+    else:
+        print("⚙️ Auto-apply enabled via VIBE_AUTO_APPLY_PATCH=1.")
+
     # Write new file contents
     os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
     with open(target_path, "w", encoding="utf-8") as f:
