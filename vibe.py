@@ -95,46 +95,73 @@ def apply_patch(diff_text):
 # -----------------------------
 # Tool-call helpers
 # -----------------------------
-def try_parse_tool_call(user_input):
-    """
-    Detect JSON tool call like:
-    {"tool": "read_file", "path": "src/app.js"}
-    {"tool": "apply_patch", "diff": "..."}
-    """
-    try:
-        data = json.loads(user_input)
-        if isinstance(data, dict) and "tool" in data:
-            return data
-    except Exception:
-        pass
-    return None
+OPENAI_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a UTF-8 encoded file from the workspace and return its contents.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path to the file to read."
+                    }
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "apply_patch",
+            "description": "Apply a unified diff patch to the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "diff": {
+                        "type": "string",
+                        "description": "A unified diff using git-style headers."
+                    }
+                },
+                "required": ["diff"],
+            },
+        },
+    },
+]
 
 
-def try_parse_natural_read(user_input):
-    """
-    Natural commands like:
-    read foo.py
-    open foo.py
-    show src/main.js
-    """
-    tokens = user_input.strip().split()
-    if len(tokens) == 2 and tokens[0].lower() in ("read", "open", "show"):
-        return tokens[1]
-    return None
-
-
-def execute_tool_call(tool_payload):
+def execute_tool_call(tool_call):
     """Execute a tool request and return its textual result."""
-    tool_name = tool_payload.get("tool")
+    function = getattr(tool_call, "function", None)
+    if function is None and isinstance(tool_call, dict):
+        function = tool_call.get("function")
+    if function is None:
+        return "❌ Invalid tool call payload."
+
+    tool_name = getattr(function, "name", None)
+    if tool_name is None and isinstance(function, dict):
+        tool_name = function.get("name")
+
+    raw_arguments = getattr(function, "arguments", None)
+    if raw_arguments is None and isinstance(function, dict):
+        raw_arguments = function.get("arguments", "{}")
+
+    try:
+        arguments = json.loads(raw_arguments or "{}")
+    except json.JSONDecodeError as exc:
+        return f"❌ Invalid arguments for {tool_name}: {exc}"
 
     if tool_name == "read_file":
-        path = tool_payload.get("path")
+        path = arguments.get("path")
         if not path:
             return "❌ Missing 'path' for read_file."
         return read_file(path)
 
     if tool_name == "apply_patch":
-        diff = tool_payload.get("diff")
+        diff = arguments.get("diff")
         if diff is None:
             return "❌ Missing 'diff' for apply_patch."
         ok = apply_patch(diff)
@@ -157,9 +184,8 @@ def main():
             "role": "system",
             "content": (
                 "You are VibeCode, a CLI coding assistant.\n"
-                "You can request file reads using:\n"
-                "  {\"tool\": \"read_file\", \"path\": \"file\"}\n"
-                "To modify files, output unified diffs inside a ```diff block.\n"
+                "When you need workspace context, call the `read_file` tool via the tool calling interface.\n"
+                "To modify files, respond with unified diffs inside a ```diff block.\n"
                 "Use format:\n"
                 "```diff\n"
                 "--- a/path\n"
@@ -177,62 +203,69 @@ def main():
             print("\nbye ✌️")
             break
 
-        # 1. JSON tool call
-        tool = try_parse_tool_call(user)
-        if tool:
-            if tool["tool"] == "read_file":
-                path = tool["path"]
-                content = read_file(path)
-                print(f"\n📄 Contents of {path}:\n{content}\n")
-            elif tool["tool"] == "apply_patch":
-                diff = tool["diff"]
-                apply_patch(diff)
-                print()
-            continue
-
-        # 2. Natural read command
-        natural_path = try_parse_natural_read(user)
-        if natural_path:
-            content = read_file(natural_path)
-            print(f"\n📄 Contents of {natural_path}:\n{content}\n")
-            continue
-
-        # 3. Send to LLM
+        # Send to LLM
         history.append({"role": "user", "content": user})
 
         while True:
             response = client.chat.completions.create(
                 model="gpt-5.1",
                 service_tier='flex',
-                messages=history
+                messages=history,
+                tools=OPENAI_TOOLS,
             )
 
-            reply = response.choices[0].message.content
-            print("\n" + reply + "\n")
-            history.append({"role": "assistant", "content": reply})
+            message = response.choices[0].message
+            reply = message.content or ""
 
-            tool_call = try_parse_tool_call(reply)
-            if tool_call:
-                tool_result = execute_tool_call(tool_call)
-                print(f"🛠️ Tool {tool_call['tool']} response:\n{tool_result}\n")
+            assistant_entry = {"role": "assistant", "content": reply}
+            tool_calls = getattr(message, "tool_calls", None)
+            if tool_calls:
+                assistant_entry["tool_calls"] = [
+                    {
+                        "id": tc.id,
+                        "type": tc.type,
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments,
+                        },
+                    }
+                    for tc in tool_calls
+                ]
+
+            history.append(assistant_entry)
+
+            if tool_calls:
+                if reply:
+                    print("\n" + reply + "\n")
+
+                for tc in tool_calls:
+                    tool_result = execute_tool_call(tc)
+                    print(f"\n🛠️ Tool {tc.function.name} response:\n{tool_result}\n")
+                    history.append({
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "content": tool_result
+                    })
+
+                continue
+
+            if reply:
+                print("\n" + reply + "\n")
+
+            patch = extract_patch_block(reply)
+            if patch:
+                print("🔧 Patch detected — applying…")
+                ok = apply_patch(patch)
+                tool_result = "✅ Patch applied." if ok else "❌ Patch failed."
+                print(tool_result + "\n")
                 history.append({
                     "role": "tool",
-                    "name": tool_call["tool"],
+                    "name": "apply_patch",
                     "content": tool_result
                 })
                 continue
 
             break
-
-        # 4. Auto-detect patches from model output
-        patch = extract_patch_block(reply)
-        if patch:
-            print("🔧 Patch detected — applying…")
-            ok = apply_patch(patch)
-            if ok:
-                print("✅ Patch applied.\n")
-            else:
-                print("❌ Patch failed.\n")
 
 
 if __name__ == "__main__":
