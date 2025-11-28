@@ -180,7 +180,8 @@ def main():
         # 3. Send to LLM
         history.append({"role": "user", "content": user})
         response = client.chat.completions.create(
-            model="gpt-4.1",
+            model="gpt-5.1",
+            service_tier='flex',
             messages=history
         )
 
