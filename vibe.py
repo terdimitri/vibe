@@ -47,7 +47,7 @@ tools = [
         "type": "function",
         "function": {
             "name": "apply_diff",
-            "description": "Apply a unified diff to a file",
+            "description": "Apply a git-style unified diff (paths prefixed with a/ and b/, applied via patch -p1)",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -92,9 +92,9 @@ def apply_diff(filepath, diff):
         if approval != 'yes':
             return json.dumps({"status": "cancelled", "message": "Diff not applied"})
         
-        # Apply diff using patch command
+        # Apply diff using patch -p1 to match git-style paths
         result = subprocess.run(
-            ['patch', filepath],
+            ['patch', '-p1'],
             input=diff.encode(),
             capture_output=True
         )
