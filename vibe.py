@@ -128,7 +128,7 @@ def run_assistant():
         
         while True:
             response = client.chat.completions.create(
-                model="gpt-5.1-codex",
+                model="gpt-5.1",
                 messages=messages,
                 tools=tools,
                 service_tier='flex'
