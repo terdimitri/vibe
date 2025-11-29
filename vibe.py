@@ -248,7 +248,9 @@ def run_assistant():
             "content": (
                 "You are the Vibe CLI coding assistant. Inspect the repository with list_dir and read_file. "
                 "When you need to change code, explain your reasoning and then call submit_edit_operations with a JSON "
-                "payload structured as {'ops': [...]} describing the semantic edits. Keep outputs concise."
+                "payload structured as {'ops': [...]} describing the semantic edits. Keep outputs concise. "
+                "If a diff proposal is cancelled, do not immediately retry; instead ask the user why they cancelled and what "
+                "needs to change before proposing another diff."
             )
         }
     ]
