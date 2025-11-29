@@ -1,5 +1,6 @@
 import os
 import json
+import subprocess
 from openai import OpenAI
 from dotenv import load_dotenv
 
@@ -91,54 +92,20 @@ def apply_diff(filepath, diff):
         if approval != 'yes':
             return json.dumps({"status": "cancelled", "message": "Diff not applied"})
         
-        # Read current file
-        with open(filepath, 'r') as f:
-            lines = f.readlines()
+        # Apply diff using patch command
+        result = subprocess.run(
+            ['patch', filepath],
+            input=diff.encode(),
+            capture_output=True
+        )
         
-        # Parse and apply diff
-        diff_lines = diff.split('\n')
-        result_lines = lines.copy()
-        offset = 0
-        
-        i = 0
-        while i < len(diff_lines):
-            line = diff_lines[i]
-            if line.startswith('@@'):
-                # Parse hunk header
-                parts = line.split()
-                old_range = parts[1].lstrip('-').split(',')
-                old_start = int(old_range[0]) - 1
-                
-                i += 1
-                removes = []
-                adds = []
-                
-                while i < len(diff_lines) and not diff_lines[i].startswith('@@'):
-                    if diff_lines[i].startswith('-'):
-                        removes.append(difflines[i][1:])
-                    elif diff_lines[i].startswith('+'):
-                        adds.append(diff_lines[i][1:])
-                    i += 1
-                
-                # Apply changes
-                pos = old_start + offset
-                for _ in removes:
-                    if pos < len(result_lines):
-                        result_lines.pop(pos)
-                        offset -= 1
-                
-                for add in adds:
-                    result_lines.insert(pos, add)
-                    pos += 1
-                    offset += 1
-            else:
-                i += 1
-        
-        # Write back
-        with open(filepath, 'w') as f:
-            f.writelines(result_lines)
-        
-        return json.dumps({"status": "success", "message": "Diff applied successfully"})
+        if result.returncode == 0:
+            return json.dumps({"status": "success", "message": "Diff applied successfully"})
+        else:
+            return json.dumps({
+                "status": "error",
+                "message": f"Patch failed: {result.stderr.decode()}"
+            })
     except Exception as e:
         return json.dumps({"error": str(e)})
 
